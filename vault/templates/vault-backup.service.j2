@@ -1,0 +1,13 @@
+[Unit]
+Description=HashiCorp Vault Raft Snapshot Backup to MinIO
+After=network-online.target vault.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{ vault_backup_script_path }}
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

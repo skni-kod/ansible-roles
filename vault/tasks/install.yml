@@ -1,0 +1,51 @@
+---
+- name: Disable swap immediately
+  ansible.builtin.command: swapoff -a
+  changed_when: false
+
+- name: Comment out swap entries in /etc/fstab # so that swap won't be enabled after server restart
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^([^#].*?\sswap\s+sw\s+.*)$'
+    replace: '# \1'
+    # TODO: check regex
+
+- name: Ensure /usr/share/keyrings directory exists
+  ansible.builtin.file:
+    path: /usr/share/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Download HashiCorp GPG key
+  ansible.builtin.get_url:
+    url: https://apt.releases.hashicorp.com/gpg
+    dest: /tmp/hashicorp-archive-keyring.asc
+    mode: "0644"
+
+- name: Dearmor HashiCorp GPG key
+  ansible.builtin.command: >-
+    gpg --dearmor --yes
+    -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+    /tmp/hashicorp-archive-keyring.asc
+  args:
+    creates: /usr/share/keyrings/hashicorp-archive-keyring.gpg
+
+- name: Add HashiCorp APT repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/hashicorp.list
+    content: >-
+      deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg]
+      https://apt.releases.hashicorp.com {{ ansible_distribution_release }} main
+    mode: "0644"
+
+- name: Install HashiCorp Vault package
+  ansible.builtin.apt:
+    name: "{{ 'vault=' + vault_version if vault_version | length > 0 else 'vault' }}"
+    state: present
+    update_cache: true
+
+- name: Hold Vault package version when pinned
+  ansible.builtin.dpkg_selections:
+    name: vault
+    selection: hold
+  when: vault_version | length > 0

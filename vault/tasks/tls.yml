@@ -1,0 +1,68 @@
+---
+- name: Install Certbot and Cloudflare DNS plugin
+  ansible.builtin.apt:
+    name:
+      - certbot
+      - python3-certbot-dns-cloudflare
+    state: present
+    update_cache: true
+
+- name: Ensure Certbot deploy hooks directory exists
+  ansible.builtin.file:
+    path: /etc/letsencrypt/renewal-hooks/deploy
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create Certbot deploy hook for Vault TLS certificates
+  ansible.builtin.copy:
+    dest: /etc/letsencrypt/renewal-hooks/deploy/vault-tls.sh
+    owner: root
+    group: root
+    mode: "0750"
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      cp "/etc/letsencrypt/live/{{ vault_domain }}/fullchain.pem" "{{ vault_tls_cert_file }}"
+      cp "/etc/letsencrypt/live/{{ vault_domain }}/privkey.pem" "{{ vault_tls_key_file }}"
+      chown {{ vault_user }}:{{ vault_group }} "{{ vault_tls_cert_file }}" "{{ vault_tls_key_file }}"
+      chmod 0640 "{{ vault_tls_cert_file }}" "{{ vault_tls_key_file }}"
+      systemctl reload-or-restart vault
+
+- name: Configure Cloudflare credentials and issue TLS certificate
+  when: vault_cloudflare_api_token | length > 0
+  block:
+    - name: Write Cloudflare DNS-01 credentials file
+      ansible.builtin.copy:
+        dest: "{{ vault_cloudflare_credentials_file }}"
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          dns_cloudflare_api_token = {{ vault_cloudflare_api_token }}
+      no_log: true
+
+    - name: Obtain TLS certificate via Certbot Cloudflare DNS-01
+      ansible.builtin.command: >-
+        certbot certonly
+        --dns-cloudflare
+        --dns-cloudflare-credentials {{ vault_cloudflare_credentials_file }}
+        -d {{ vault_domain }}
+        --non-interactive
+        --agree-tos
+        --email {{ vault_certbot_email }}
+        --deploy-hook /etc/letsencrypt/renewal-hooks/deploy/vault-tls.sh
+        {{ '--staging' if vault_certbot_staging | bool else '' }}
+      args:
+        creates: "/etc/letsencrypt/live/{{ vault_domain }}/fullchain.pem"
+
+    - name: Check if Vault TLS certificate is deployed
+      ansible.builtin.stat:
+        path: "{{ vault_tls_cert_file }}"
+      register: vault_deployed_cert_stat
+
+    - name: Run Vault TLS deploy hook if certificate is not yet copied
+      ansible.builtin.command: /etc/letsencrypt/renewal-hooks/deploy/vault-tls.sh
+      changed_when: true
+      when: not vault_deployed_cert_stat.stat.exists
