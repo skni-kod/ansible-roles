@@ -1,0 +1,30 @@
+---
+- name: Include Vault installation tasks
+  ansible.builtin.include_tasks: install.yml
+
+- name: Include Vault configuration tasks
+  ansible.builtin.include_tasks: configure.yml
+
+- name: Include Vault TLS tasks
+  ansible.builtin.include_tasks: tls.yml
+  when: vault_tls_enabled | bool
+
+- name: Include Vault backup tasks
+  ansible.builtin.include_tasks: backup.yml
+  when: vault_backup_enabled | bool
+
+- name: Flush handlers before verifying Vault service
+  ansible.builtin.meta: flush_handlers
+
+- name: Check if Vault TLS certificate exists
+  ansible.builtin.stat:
+    path: "{{ vault_tls_cert_file }}"
+  register: vault_tls_cert_stat
+  when: vault_tls_enabled | bool
+
+- name: Ensure Vault service is enabled and started
+  ansible.builtin.systemd:
+    name: vault
+    enabled: true
+    state: started
+  when: not (vault_tls_enabled | bool) or (vault_tls_cert_stat.stat.exists | default(false))
