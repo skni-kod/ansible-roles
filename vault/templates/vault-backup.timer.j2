@@ -1,0 +1,10 @@
+[Unit]
+Description=Scheduled HashiCorp Vault Raft Snapshot Backup
+
+[Timer]
+OnCalendar={{ vault_backup_schedule }}
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

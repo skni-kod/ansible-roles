@@ -1,0 +1,20 @@
+ui            = {{ vault_ui_enabled | lower }}
+disable_mlock = {{ vault_disable_mlock | lower }}
+
+api_addr     = "{{ vault_api_addr }}"
+cluster_addr = "{{ vault_cluster_addr }}"
+
+storage "raft" {
+  path    = "{{ vault_data_dir }}"
+  node_id = "{{ vault_node_id }}"
+}
+
+listener "tcp" {
+  address       = "{{ vault_listen_address }}"
+{% if vault_tls_enabled | bool %}
+  tls_cert_file = "{{ vault_tls_cert_file }}"
+  tls_key_file  = "{{ vault_tls_key_file }}"
+{% else %}
+  tls_disable   = 1
+{% endif %}
+}

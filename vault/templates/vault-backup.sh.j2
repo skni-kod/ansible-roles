@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ENV_FILE="{{ vault_backup_env_file }}"
+if [[ -f "${ENV_FILE}" ]]; then
+  # shellcheck disable=SC1090
+  source "${ENV_FILE}"
+fi
+
+export VAULT_ADDR="https://127.0.0.1:{{ vault_port }}"
+{% if vault_tls_enabled | bool %}
+export VAULT_TLS_SERVER_NAME="{{ vault_domain }}"
+{% else %}
+export VAULT_ADDR="http://127.0.0.1:{{ vault_port }}"
+{% endif %}
+
+AUTH_METHOD="{{ vault_backup_auth_method }}"
+if [[ "${AUTH_METHOD}" == "approle" ]]; then
+  if [[ -z "${VAULT_BACKUP_ROLE_ID:-}" || -z "${VAULT_BACKUP_SECRET_ID:-}" ]]; then
+    echo "ERROR: VAULT_BACKUP_ROLE_ID and VAULT_BACKUP_SECRET_ID must be set for approle auth." >&2
+    exit 1
+  fi
+  VAULT_TOKEN="$(vault write -field=token auth/approle/login role_id="${VAULT_BACKUP_ROLE_ID}" secret_id="${VAULT_BACKUP_SECRET_ID}")"
+  export VAULT_TOKEN
+elif [[ "${AUTH_METHOD}" == "token" ]]; then
+  if [[ -z "${VAULT_BACKUP_TOKEN:-}" ]]; then
+    echo "ERROR: VAULT_BACKUP_TOKEN must be set for token auth." >&2
+    exit 1
+  fi
+  export VAULT_TOKEN="${VAULT_BACKUP_TOKEN}"
+else
+  echo "ERROR: Unsupported vault_backup_auth_method: ${AUTH_METHOD}" >&2
+  exit 1
+fi
+
+TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+SNAPSHOT_NAME="vault-raft-${TIMESTAMP}.snap"
+SNAPSHOT_PATH="{{ vault_backup_dir }}/${SNAPSHOT_NAME}"
+
+trap 'rm -f "${SNAPSHOT_PATH}"' EXIT
+
+vault operator raft snapshot save "${SNAPSHOT_PATH}"
+
+if [[ -z "${MINIO_ACCESS_KEY:-}" || -z "${MINIO_SECRET_KEY:-}" ]]; then
+  echo "ERROR: MINIO_ACCESS_KEY and MINIO_SECRET_KEY must be set." >&2
+  exit 1
+fi
+
+mc alias set vault-minio "{{ vault_backup_s3_endpoint }}" "${MINIO_ACCESS_KEY}" "${MINIO_SECRET_KEY}" --quiet
+mc mb --ignore-existing "vault-minio/{{ vault_backup_s3_bucket }}" --quiet
+mc cp "${SNAPSHOT_PATH}" "vault-minio/{{ vault_backup_s3_bucket }}/${SNAPSHOT_NAME}" --quiet
+mc rm --recursive --force --older-than "{{ vault_backup_retention_days }}d" "vault-minio/{{ vault_backup_s3_bucket }}/" --quiet || true
+
+echo "Successfully uploaded ${SNAPSHOT_NAME} to {{ vault_backup_s3_bucket }}."
